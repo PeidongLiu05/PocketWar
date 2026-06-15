@@ -1,0 +1,12 @@
+3.1 模块划分说明
+
+| 子系统 | 主要模块 | 职责 |
+|--------|---------|------|
+| 后端 | GameService | 核心兵棋引擎：初始化棋盘、处理移动/攻击/回合切换、地形计算、战斗伤害、叠堆操作 |
+| 后端 | AiService | ONNX 模型加载、52 通道状态构建、动作掩码生成、softmax 加权采样 |
+| 后端 | HistoryService | 对局持久化、历史记录查询、重命名/删除 |
+| 后端 | JPA 层 + H2 | ORM 映射与数据存储：GameRecord、GameMove、TurnSnapshot 实体 |
+| 前端 | 页面组件 | HomePage（首页）、Chessboard（棋盘渲染）、GameSidebar（侧边栏）、HistoryList（历史记录） |
+| 前端 | Replay 系统 | 基于 TurnSnapshot 逐回合回放，含行动详情展示 |
+| 前端 | API 客户端 | Axios 封装，与后端 REST 接口通信 |
+| AI 训练 | 训练管线 | Gymnasium 环境、SAC 算法、自博弈训练、模型导出 |

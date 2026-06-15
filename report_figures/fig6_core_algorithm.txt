@@ -1,0 +1,17 @@
+兵棋引擎核心流程（伪代码）
+
+function processAction(gameId, pieceId, actionType, targetPos):
+    state = activeGames.get(gameId)
+    校验: 棋子是否存在、是否归属当前玩家、是否未行动
+    校验: 目标是否在合法移动/攻击范围内
+    执行:
+        if MOVE: 更新棋子位置; 检查山地眩晕; 检查叠堆上限
+        if ATTACK: 计算有效ATK/DEF(含地形+减益); 计算 damage; 扣血; 清除阵亡单位
+    自动保存: 记录 GameMove + TurnSnapshot
+    检查游戏结束: if 一方棋子全灭 → set gameOver
+    switchTurn: 切换到对方回合; 自减 stunTurns
+    return 更新后的 GameState
+
+战斗公式（零随机）
+
+damage = max(round(ATK_per_target × ATK_per_target / (ATK_per_target + DEF_target)), 30)

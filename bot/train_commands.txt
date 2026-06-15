@@ -1,0 +1,72 @@
+============================================
+  PocketWar 训练脚本命令参考
+============================================
+
+[环境要求]
+  - Python 3.8+, 依赖: torch, numpy, requests, tqdm
+  - conda env RL 已包含全部依赖
+  - Java 后端: 仅在 --http 或 --play 模式需要
+
+[引擎模式]
+  默认使用纯 Python 本地引擎 (LocalPocketWarEnv / bot/game_core.py)
+  无需启动 Java 后端，启动更快，调试更方便
+  如需连接 Java 后端: python -m bot.trainer --http
+
+[普通训练]
+  python -m bot.trainer
+  python -m bot.trainer --episodes 5000
+  每100轮输出日志 + 保存 checkpoint (checkpoints/checkpoint_ep{ep}.pth)
+
+[从 checkpoint 恢复训练]
+  python -m bot.trainer --checkpoint checkpoints/checkpoint_ep500.pth
+  自动从文件名解析起始轮数
+
+[自我博弈训练 (两阶段)]
+  python -m bot.trainer --selfplay
+  python -m bot.trainer --selfplay --warmup 500 --selfplay-episodes 5000
+  阶段1: 预热 (对手静止, 渐进扰动, seed=42) → 阶段2: 对手网络软更新
+  预热每100轮保存 warmup_checkpoint_ep{ep}.pth, 结束时保存 warmup_actor.pth
+  自对弈每100轮保存 checkpoint_ep{total_ep}.pth (含对手网络 + 优化器)
+
+[自我博弈 + 从 checkpoint 恢复]
+  python -m bot.trainer --selfplay --checkpoint checkpoints/checkpoint_ep1500.pth
+
+[Play 模式 (连前端对局 — 需 Java 后端)]
+  python -m bot.trainer --http --play
+  python -m bot.trainer --http --play --game-id <UUID>
+
+[交互式调试]
+  python -m bot.test_interactive                             # 自动连前端 (HTTP)
+  python -m bot.test_interactive --local                     # 本地引擎
+  python -m bot.test_interactive --local --seed 42 --strength 0.3
+  命令:
+    R = reset (seed=42, strength=当前值)
+    P <str> = 设置扰动强度并 reset
+    Q = 退出
+    (HTTP 模式额外: L <id> = 加载对局, S = 同步前端)
+
+[参数说明]
+  --episodes N           训练总轮数 (默认 1000)
+  --warmup N             热身轮数 (默认 500)
+  --selfplay-episodes N  自我博弈轮数 (默认 5000)
+  --tau N                对手软更新系数 (默认 0.005)
+  --hard-reset-freq N    对手硬复制频率 (默认 200)
+  --batch-size N         批大小 (默认 64)
+  --buffer-size N        回放缓冲区容量 (默认 100000)
+  --checkpoint PATH      从 checkpoint 文件恢复
+  --checkpoint-dir DIR   checkpoint 保存目录 (默认 checkpoints/)
+  --http                 使用 Java 后端 HTTP API (默认使用本地引擎)
+  --seed N               固定随机种子 (默认 42)
+  --strength F           扰动强度 0-1 (默认 0)
+
+[检查点文件命名规则]
+  checkpoints/
+    warmup_actor.pth               预热结束时的 actor
+    warmup_checkpoint_ep{ep}.pth   预热阶段中间保存
+    checkpoint_ep{ep}.pth          普通训练 / 自对弈阶段保存
+
+[典型工作流]
+  1. 本地训练 (推荐):  python -m bot.trainer --selfplay
+  2. 中断后恢复:        python -m bot.trainer --selfplay --checkpoint checkpoints/checkpoint_ep2500.pth
+  3. 连接前端:          python -m bot.trainer --http --play
+  4. 验证扰动:          python -m bot.test_interactive --local --seed 42 --strength 0.5

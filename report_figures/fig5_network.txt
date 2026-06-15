@@ -1,0 +1,18 @@
+策略网络结构（MultiHeadPolicyNet）
+
+输入: (batch, 52, 16, 26)
+  │
+  ├─ Conv2D(52→64, kernel=3, pad=1) + ReLU
+  ├─ Conv2D(64→128, kernel=3, pad=1) + ReLU
+  └─ Conv2D(128→256, kernel=3, pad=1) + ReLU
+  │
+  └─ Flatten → (batch, 256 * 16 * 26)
+  │
+  └─ 38 × Linear(256*16*26 → 57)      ← 每个棋子一个独立的 head
+    每个 head 输出该棋子 57 个动作的 logits
+
+价值网络（CentralizedQNet）
+
+输入: 状态特征 + 所有棋子的 one-hot 动作（拼接）
+  │
+  └─ MLP: (state_dim + 38*57) → 1024 → 512 → 1

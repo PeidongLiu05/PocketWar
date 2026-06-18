@@ -10,9 +10,7 @@ import argparse
 import torch
 import torch.onnx
 from bot.multi_head_sac import MultiHeadPolicyNet
-from bot.actions import NUM_AGENTS, ACTIONS_PER_AGENT
-
-STATE_SHAPE = (52, 16, 26)
+from bot.config import STATE_SHAPE, NUM_AGENTS, ACTIONS_PER_AGENT
 
 
 def export(checkpoint_path: str, output_path: str):

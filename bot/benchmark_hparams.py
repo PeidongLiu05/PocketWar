@@ -23,13 +23,19 @@ import torch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bot.gym_env import make_env
-from bot.actions import NUM_AGENTS, ACTIONS_PER_AGENT
 from bot.multi_head_sac import MultiHeadSAC, MultiHeadReplayBuffer
+from bot.config import (
+    STATE_SHAPE, NUM_AGENTS, ACTIONS_PER_AGENT, DEVICE,
+    SAC_ACTOR_LR, SAC_CRITIC_LR, SAC_ALPHA_LR, SAC_TAU, SAC_GAMMA,
+    BATCH_SIZE, UPDATES_PER_EPISODE, BUFFER_CAPACITY, MINIMAL_BUFFER_SIZE,
+    WARMUP_EPISODES, SELFPLAY_EPISODES,
+    BENCHMARK_STEPS, BENCHMARK_N_UPDATES, BENCHMARK_WARMUP,
+)
 
-state_shape = (52, 16, 26)
+state_shape = STATE_SHAPE
 num_agents = NUM_AGENTS
 max_actions = ACTIONS_PER_AGENT
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+device = DEVICE
 
 try:
     import psutil
@@ -118,19 +124,19 @@ def bench_one_config(batch_size, updates_per_episode, train_episodes=3, skip_tra
     env = make_env(http=False)
     agent = MultiHeadSAC(
         state_shape, num_agents, max_actions,
-        actor_lr=3e-4, critic_lr=3e-3, alpha_lr=3e-4,
-        target_entropy=-max_actions, tau=0.005, gamma=0.99, device=device,
+        actor_lr=SAC_ACTOR_LR, critic_lr=SAC_CRITIC_LR, alpha_lr=SAC_ALPHA_LR,
+        target_entropy=-max_actions, tau=SAC_TAU, gamma=SAC_GAMMA, device=device,
     )
-    buffer = MultiHeadReplayBuffer(capacity=100000)
+    buffer = MultiHeadReplayBuffer(capacity=BUFFER_CAPACITY)
 
     # Phase 1: measure game FPS (fill buffer simultaneously)
     print("  [phase 1] Measuring game step throughput...")
-    fps, fps_time = measure_fps(agent, env, buffer, steps=500)
+    fps, fps_time = measure_fps(agent, env, buffer, steps=BENCHMARK_STEPS)
     print(f"    Game: {fps:.1f} steps/s ({fps_time:.1f}s for 500 steps)")
 
     # Phase 2: measure training throughput
     print("  [phase 2] Measuring training update throughput...")
-    ups, ups_time = measure_ups(agent, buffer, batch_size, n_updates=200)
+    ups, ups_time = measure_ups(agent, buffer, batch_size, n_updates=BENCHMARK_N_UPDATES)
     print(f"    Train: {ups:.1f} updates/s ({ups_time:.1f}s for 200 updates, bs={batch_size})")
 
     # Phase 3: full training loop
@@ -166,7 +172,7 @@ def bench_one_config(batch_size, updates_per_episode, train_episodes=3, skip_tra
         rewards = [0]
 
     # Estimate for a full selfplay training run
-    total_episodes = 5500  # 500 warmup + 5000 selfplay
+    total_episodes = WARMUP_EPISODES + SELFPLAY_EPISODES  # e.g. 5500
     avg_steps_per_ep = tot_steps / train_episodes
     est_game_time = (avg_steps_per_ep * total_episodes) / fps
     est_train_updates = avg_steps_per_ep * total_episodes * updates_per_episode
@@ -213,8 +219,8 @@ def print_sweep(results, title):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--batch-size", type=int, default=256)
-    parser.add_argument("--updates", type=int, default=3)
+    parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
+    parser.add_argument("--updates", type=int, default=UPDATES_PER_EPISODE)
     parser.add_argument("--episodes", type=int, default=5)
     parser.add_argument("--sweep", action="store_true", help="run batch_size & updates sweep")
     parser.add_argument("--sweep-batch", action="store_true", help="sweep batch_size")

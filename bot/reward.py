@@ -15,8 +15,20 @@ REWARD = {
     "per_survivor": 1.0,
     "full_stack": 5.0,
     "occupy_town": 5.0,
-    "artillery_ranged": 10.0,
     "turn_waste_penalty": -10.0,
+
+    "ATTACK_DAMAGE_COEFF_WARMUP": 0.05,
+    "ATTACK_DAMAGE_COEFF_SELFPLAY": 0.03,
+    "FORWARD_STEP_WARMUP": 10.0,
+    "FORWARD_STEP_SELFPLAY": 5.0,
+    "FORWARD_STEP_ENEMY_HALF": 2.5,
+    "BACKWARD_STEP": -10.0,
+    "PARALLEL_STEP": -3.0,
+    "IDLE_PENALTY_WARMUP": -5.0,
+    "IDLE_PENALTY_SELFPLAY": -2.0,
+    "FIRST_ENTER_ENEMY_HALF": 20.0,
+    "ENEMY_HALF_SURVIVAL": 2.0,
+    "LOW_HP_FORWARD_PENALTY": -5.0,
 }
 
 PIECE_TYPE_CATEGORY = {
@@ -62,7 +74,44 @@ def snap_pieces(pieces_api):
     }
 
 
-def calculate_reward(
+def compute_damage_dealt(prev_snap, curr_snap, my_player):
+    enemy_player = "PLAYER_B" if my_player == "PLAYER_A" else "PLAYER_A"
+    total_damage = 0.0
+    for pid, p in curr_snap.items():
+        if p["owner"] != enemy_player:
+            continue
+        prev_hp = prev_snap.get(pid, {}).get("hp", p["hp"])
+        if prev_hp > p["hp"]:
+            total_damage += prev_hp - p["hp"]
+    return total_damage
+
+
+def get_movement_reward(prev_p, curr_p, phase, is_in_enemy_half_after):
+    old_x, old_y = prev_p["pos"]
+    new_x, new_y = curr_p["pos"]
+    dx = new_x - old_x
+    dy = abs(new_y - old_y)
+
+    reward = 0.0
+
+    if dx > 0:
+        if phase == "warmup":
+            reward = REWARD["FORWARD_STEP_WARMUP"] * dx
+        else:
+            if is_in_enemy_half_after:
+                reward = REWARD["FORWARD_STEP_ENEMY_HALF"] * dx
+            else:
+                reward = REWARD["FORWARD_STEP_SELFPLAY"] * dx
+    elif dx < 0:
+        reward = REWARD["BACKWARD_STEP"] * abs(dx)
+    else:
+        if dy > 0:
+            reward = REWARD["PARALLEL_STEP"] * dy
+
+    return reward
+
+
+def calculate_warmup_reward(
     prev_snap,
     curr_snap,
     terrain_lookup,
@@ -71,10 +120,11 @@ def calculate_reward(
     winner,
     current_turn_actions,
     crossed_midline_set,
-    has_waste=False,
+    has_waste,
+    env=None,
 ):
-    reward = 0.0
     enemy_player = "PLAYER_B" if my_player == "PLAYER_A" else "PLAYER_A"
+    reward = 0.0
 
     if done:
         if winner == my_player:
@@ -82,59 +132,53 @@ def calculate_reward(
         elif winner == enemy_player:
             reward -= REWARD["win"]
 
-    my_curr_ids = {pid for pid, p in curr_snap.items() if p["owner"] == my_player}
-    enemy_curr_ids = {pid for pid, p in curr_snap.items() if p["owner"] == enemy_player}
     my_prev_ids = {pid for pid, p in prev_snap.items() if p["owner"] == my_player}
+    my_curr_ids = {pid for pid, p in curr_snap.items() if p["owner"] == my_player}
     enemy_prev_ids = {pid for pid, p in prev_snap.items() if p["owner"] == enemy_player}
+    enemy_curr_ids = {pid for pid, p in curr_snap.items() if p["owner"] == enemy_player}
 
-    destroyed_enemy = enemy_prev_ids - enemy_curr_ids
-    destroyed_my = my_prev_ids - my_curr_ids
+    for pid in enemy_prev_ids - enemy_curr_ids:
+        cat = PIECE_TYPE_CATEGORY.get(prev_snap[pid]["type"], "infantry")
+        reward += KILL_REWARDS[cat]
 
-    for pid in destroyed_enemy:
-        category = PIECE_TYPE_CATEGORY.get(prev_snap[pid]["type"], "infantry")
-        reward += KILL_REWARDS.get(category, REWARD["kill_infantry"])
+    for pid in my_prev_ids - my_curr_ids:
+        cat = PIECE_TYPE_CATEGORY.get(prev_snap[pid]["type"], "infantry")
+        reward -= KILL_REWARDS[cat]
 
-    for pid in destroyed_my:
-        category = PIECE_TYPE_CATEGORY.get(prev_snap[pid]["type"], "infantry")
-        reward -= KILL_REWARDS.get(category, REWARD["kill_infantry"])
-
-    for pid in enemy_curr_ids:
-        prev_hp = prev_snap[pid]["hp"]
-        curr_hp = curr_snap[pid]["hp"]
-        if curr_hp < prev_hp:
-            reward += (prev_hp - curr_hp) / 100.0
+    total_damage = compute_damage_dealt(prev_snap, curr_snap, my_player)
+    reward += total_damage * REWARD["ATTACK_DAMAGE_COEFF_WARMUP"]
 
     for pid in my_curr_ids:
-        prev_hp = prev_snap[pid]["hp"]
-        curr_hp = curr_snap[pid]["hp"]
-        if curr_hp < prev_hp:
-            reward -= (prev_hp - curr_hp) / 100.0
-
-    for pid in my_curr_ids:
-        p = curr_snap[pid]
         prev_p = prev_snap.get(pid)
         if prev_p is None:
             continue
-
-        old_pos = prev_p["pos"]
-        new_pos = p["pos"]
-        if old_pos == new_pos:
+        curr_p = curr_snap[pid]
+        if prev_p["pos"] == curr_p["pos"]:
             continue
 
-        terrain = terrain_lookup.get(new_pos, "plain")
+        is_in_enemy_half = curr_p["pos"][0] >= MIDLINE_X
+        reward += get_movement_reward(prev_p, curr_p, "warmup", is_in_enemy_half)
+
+        if prev_p["pos"][0] < MIDLINE_X <= curr_p["pos"][0]:
+            if pid not in crossed_midline_set:
+                reward += REWARD["FIRST_ENTER_ENEMY_HALF"]
+                crossed_midline_set.add(pid)
+
+    for pid in my_curr_ids:
+        prev_p = prev_snap.get(pid)
+        if prev_p is None:
+            continue
+        curr_p = curr_snap[pid]
+        if prev_p["pos"] == curr_p["pos"]:
+            continue
+        terrain = terrain_lookup.get(curr_p["pos"], "plain")
         if terrain == "town":
             reward += REWARD["enter_town"]
         elif terrain == "mountain":
             reward += REWARD["enter_mountain"]
 
-        if old_pos[0] <= MIDLINE_X and new_pos[0] > MIDLINE_X:
-            if pid not in crossed_midline_set:
-                reward += REWARD["cross_midline"]
-                crossed_midline_set.add(pid)
-
     for pid in my_curr_ids:
-        pos = curr_snap[pid]["pos"]
-        terrain = terrain_lookup.get(pos, "plain")
+        terrain = terrain_lookup.get(curr_snap[pid]["pos"], "plain")
         if terrain == "town":
             reward += REWARD["occupy_town"]
 
@@ -149,13 +193,10 @@ def calculate_reward(
 
     reward += len(my_curr_ids) * REWARD["per_survivor"]
 
-    for action_info in current_turn_actions:
-        if (
-            action_info.get("type") == "ATTACK"
-            and action_info.get("attacker_type") == "ARTILLERY_REGIMENT"
-            and action_info.get("distance", 0) >= 2
-        ):
-            reward += REWARD["artillery_ranged"]
+    if env is not None:
+        for piece in env.state_data.get("pieces", []):
+            if piece["owner"] == my_player and piece.get("actionType") is None and piece.get("mountStunTurns", 0) == 0:
+                reward += REWARD["IDLE_PENALTY_WARMUP"]
 
     if has_waste:
         reward += REWARD["turn_waste_penalty"]
@@ -163,138 +204,101 @@ def calculate_reward(
     return reward
 
 
-ENEMY_HALF_X = 12
-HP_THRESHOLD = 0.3
-
-
-def warmup_reward(prev_snap, curr_snap, env, my_player, midline_set):
-    """
-    Warmup-phase reward combining existing kill/terrain/survivor rewards with
-    movement-direction and enemy-half rewards per reward_append.md.
-    """
-    terrain_lookup = build_terrain_lookup(
-        env.state_data.get("towns", []),
-        env.state_data.get("mountains", []),
-    )
+def calculate_selfplay_reward(
+    prev_snap,
+    curr_snap,
+    terrain_lookup,
+    my_player,
+    done,
+    winner,
+    current_turn_actions,
+    crossed_midline_set,
+    has_waste,
+    env=None,
+):
     enemy_player = "PLAYER_B" if my_player == "PLAYER_A" else "PLAYER_A"
-
-    my_curr_ids = {pid for pid, p in curr_snap.items() if p["owner"] == my_player}
-    enemy_curr_ids = {pid for pid, p in curr_snap.items() if p["owner"] == enemy_player}
-    my_prev_ids = {pid for pid, p in prev_snap.items() if p["owner"] == my_player}
-    enemy_prev_ids = {pid for pid, p in prev_snap.items() if p["owner"] == enemy_player}
-
     reward = 0.0
 
-    # Win / loss
-    if env.done:
-        if env.winner == my_player:
+    if done:
+        if winner == my_player:
             reward += REWARD["win"]
-        elif env.winner == enemy_player:
+        elif winner == enemy_player:
             reward -= REWARD["win"]
 
-    # Kill rewards
+    my_prev_ids = {pid for pid, p in prev_snap.items() if p["owner"] == my_player}
+    my_curr_ids = {pid for pid, p in curr_snap.items() if p["owner"] == my_player}
+    enemy_prev_ids = {pid for pid, p in prev_snap.items() if p["owner"] == enemy_player}
+    enemy_curr_ids = {pid for pid, p in curr_snap.items() if p["owner"] == enemy_player}
+
     for pid in enemy_prev_ids - enemy_curr_ids:
         cat = PIECE_TYPE_CATEGORY.get(prev_snap[pid]["type"], "infantry")
         reward += KILL_REWARDS[cat]
+
     for pid in my_prev_ids - my_curr_ids:
         cat = PIECE_TYPE_CATEGORY.get(prev_snap[pid]["type"], "infantry")
         reward -= KILL_REWARDS[cat]
 
-    # HP damage
-    for pid in enemy_curr_ids:
-        dh = prev_snap[pid]["hp"] - curr_snap[pid]["hp"]
-        if dh > 0:
-            reward += dh / 100.0
-    for pid in my_curr_ids:
-        dh = prev_snap[pid]["hp"] - curr_snap[pid]["hp"]
-        if dh > 0:
-            reward -= dh / 100.0
+    total_damage = compute_damage_dealt(prev_snap, curr_snap, my_player)
+    reward += total_damage * REWARD["ATTACK_DAMAGE_COEFF_SELFPLAY"]
 
-    # Movement direction + enemy half rewards
     for pid in my_curr_ids:
-        p = curr_snap[pid]
         prev_p = prev_snap.get(pid)
         if prev_p is None:
             continue
-        old_pos = prev_p["pos"]
-        new_pos = p["pos"]
-        if old_pos == new_pos:
+        curr_p = curr_snap[pid]
+        if prev_p["pos"] == curr_p["pos"]:
             continue
 
-        dx = new_pos[0] - old_pos[0]
-        in_enemy_half_before = old_pos[0] >= ENEMY_HALF_X
+        is_in_enemy_half = curr_p["pos"][0] >= MIDLINE_X
+        reward += get_movement_reward(prev_p, curr_p, "selfplay", is_in_enemy_half)
 
-        if dx > 0:
-            step_r = 2.5 if in_enemy_half_before else 5.0
-            reward += step_r * dx
-            if in_enemy_half_before and p["hp"] / p["maxHp"] < HP_THRESHOLD:
-                reward -= 5.0
-        elif dx < 0:
-            reward -= 10.0 * abs(dx)
-        else:
-            dy = abs(new_pos[1] - old_pos[1])
-            if dy > 0:
-                reward -= 3.0 * dy
+        if curr_p["pos"][0] > prev_p["pos"][0] and is_in_enemy_half and curr_p["hp"] / curr_p["maxHp"] < 0.3:
+            reward += REWARD["LOW_HP_FORWARD_PENALTY"]
 
-        # First entry into enemy half
-        if old_pos[0] < ENEMY_HALF_X <= new_pos[0] and pid not in midline_set:
-            reward += 20.0
-            midline_set.add(pid)
+        if prev_p["pos"][0] < MIDLINE_X <= curr_p["pos"][0]:
+            if pid not in crossed_midline_set:
+                reward += REWARD["FIRST_ENTER_ENEMY_HALF"]
+                crossed_midline_set.add(pid)
 
-    # Enemy half survival (end of turn)
     for pid in my_curr_ids:
-        if curr_snap[pid]["pos"][0] >= ENEMY_HALF_X:
-            reward += 2.0
+        if curr_snap[pid]["pos"][0] >= MIDLINE_X:
+            reward += REWARD["ENEMY_HALF_SURVIVAL"]
 
-    # Terrain entry rewards
     for pid in my_curr_ids:
-        p = curr_snap[pid]
         prev_p = prev_snap.get(pid)
-        if prev_p is None or prev_p["pos"] == p["pos"]:
+        if prev_p is None:
             continue
-        t = terrain_lookup.get(p["pos"], "plain")
-        if t == "town":
+        curr_p = curr_snap[pid]
+        if prev_p["pos"] == curr_p["pos"]:
+            continue
+        terrain = terrain_lookup.get(curr_p["pos"], "plain")
+        if terrain == "town":
             reward += REWARD["enter_town"]
-        elif t == "mountain":
+        elif terrain == "mountain":
             reward += REWARD["enter_mountain"]
 
-    # Occupy town
     for pid in my_curr_ids:
-        t = terrain_lookup.get(curr_snap[pid]["pos"], "plain")
-        if t == "town":
+        terrain = terrain_lookup.get(curr_snap[pid]["pos"], "plain")
+        if terrain == "town":
             reward += REWARD["occupy_town"]
 
-    # Stack bonus
-    sc = {}
+    stack_counts = {}
     for pid, p in curr_snap.items():
         if p["owner"] == my_player:
             pos = p["pos"]
-            sc[pos] = sc.get(pos, 0) + 1
-    for c in sc.values():
-        if c >= 3:
+            stack_counts[pos] = stack_counts.get(pos, 0) + 1
+    for count in stack_counts.values():
+        if count >= 3:
             reward += REWARD["full_stack"]
 
-    # Survivor bonus
     reward += len(my_curr_ids) * REWARD["per_survivor"]
 
-    # Artillery ranged bonus
-    for a in env.turn_actions:
-        if (a.get("type") == "ATTACK"
-                and a.get("attacker_type") == "ARTILLERY_REGIMENT"
-                and a.get("distance", 0) >= 2):
-            reward += REWARD["artillery_ranged"]
+    if env is not None:
+        for piece in env.state_data.get("pieces", []):
+            if piece["owner"] == my_player and piece.get("actionType") is None and piece.get("mountStunTurns", 0) == 0:
+                reward += REWARD["IDLE_PENALTY_SELFPLAY"]
 
-    # Waste penalty
-    remaining = [s for s in env.legal_action_strs
-                 if s != "END_TURN:" and not s.startswith("END_TURN")]
-    if remaining:
+    if has_waste:
         reward += REWARD["turn_waste_penalty"]
-
-    # Idle piece penalty
-    for piece in env.state_data["pieces"]:
-        if (piece["owner"] == my_player
-                and piece.get("actionType") is None
-                and piece.get("mountStunTurns", 0) == 0):
-            reward -= 2.0
 
     return reward

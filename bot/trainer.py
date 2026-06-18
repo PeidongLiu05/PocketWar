@@ -29,14 +29,18 @@ except Exception:
 import torch
 from tqdm import tqdm
 from bot.gym_env import make_env
-from bot.actions import NUM_AGENTS, ACTIONS_PER_AGENT
+from bot.config import (
+    STATE_SHAPE, NUM_AGENTS, ACTIONS_PER_AGENT, DEVICE,
+    SAC_ACTOR_LR, SAC_CRITIC_LR, SAC_ALPHA_LR, SAC_TAU, SAC_GAMMA,
+    WARMUP_EPISODES, SELFPLAY_EPISODES, BATCH_SIZE,
+    UPDATES_PER_EPISODE, BUFFER_CAPACITY, MINIMAL_BUFFER_SIZE,
+    OPPONENT_TAU, HARD_RESET_FREQ, CHECKPOINT_DIR, LOG_INTERVAL,
+)
 
-state_shape = (52, 16, 26)
+state_shape = STATE_SHAPE
 num_agents = NUM_AGENTS
 max_actions = ACTIONS_PER_AGENT
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-LOG_INTERVAL = 100
+device = DEVICE
 
 terminate_requested = False
 
@@ -94,20 +98,20 @@ def main():
                         help="number of training episodes (normal mode)")
     parser.add_argument("--http", action="store_true",
                         help="use backend HTTP API instead of local engine")
-    parser.add_argument("--warmup", type=int, default=500,
+    parser.add_argument("--warmup", type=int, default=WARMUP_EPISODES,
                         help="warmup episodes (selfplay mode)")
-    parser.add_argument("--selfplay-episodes", type=int, default=5000,
+    parser.add_argument("--selfplay-episodes", type=int, default=SELFPLAY_EPISODES,
                         help="selfplay episodes (selfplay mode)")
-    parser.add_argument("--tau", type=float, default=0.005,
+    parser.add_argument("--tau", type=float, default=OPPONENT_TAU,
                         help="opponent soft-update tau")
-    parser.add_argument("--hard-reset-freq", type=int, default=200,
+    parser.add_argument("--hard-reset-freq", type=int, default=HARD_RESET_FREQ,
                         help="hard reset opponent frequency (episodes)")
-    parser.add_argument("--batch-size", type=int, default=256)
-    parser.add_argument("--updates-per-ep", type=int, default=3)
-    parser.add_argument("--buffer-size", type=int, default=100000)
+    parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
+    parser.add_argument("--updates-per-ep", type=int, default=UPDATES_PER_EPISODE)
+    parser.add_argument("--buffer-size", type=int, default=BUFFER_CAPACITY)
     parser.add_argument("--checkpoint",
                         help="resume from checkpoint file")
-    parser.add_argument("--checkpoint-dir", default="checkpoints")
+    parser.add_argument("--checkpoint-dir", default=CHECKPOINT_DIR)
     args = parser.parse_args()
 
     signal.signal(signal.SIGINT, signal_handler)
@@ -121,8 +125,8 @@ def main():
             state_shape=state_shape,
             num_agents=num_agents,
             max_actions_per_agent=max_actions,
-            actor_lr=3e-4, critic_lr=3e-3, alpha_lr=3e-4,
-            target_entropy=-max_actions, tau=0.005, gamma=0.99,
+            actor_lr=SAC_ACTOR_LR, critic_lr=SAC_CRITIC_LR, alpha_lr=SAC_ALPHA_LR,
+            target_entropy=-max_actions, tau=SAC_TAU, gamma=SAC_GAMMA,
             device=device,
         )
 
@@ -181,8 +185,8 @@ def main():
             state_shape=state_shape,
             num_agents=num_agents,
             max_actions_per_agent=max_actions,
-            actor_lr=3e-4, critic_lr=3e-3, alpha_lr=3e-4,
-            target_entropy=-max_actions, tau=0.005, gamma=0.99,
+            actor_lr=SAC_ACTOR_LR, critic_lr=SAC_CRITIC_LR, alpha_lr=SAC_ALPHA_LR,
+            target_entropy=-max_actions, tau=SAC_TAU, gamma=SAC_GAMMA,
             device=device,
             opponent_tau=args.tau,
         )
@@ -216,8 +220,8 @@ def main():
             state_shape=state_shape,
             num_agents=num_agents,
             max_actions_per_agent=max_actions,
-            actor_lr=3e-4, critic_lr=3e-3, alpha_lr=3e-4,
-            target_entropy=-max_actions, tau=0.005, gamma=0.99,
+            actor_lr=SAC_ACTOR_LR, critic_lr=SAC_CRITIC_LR, alpha_lr=SAC_ALPHA_LR,
+            target_entropy=-max_actions, tau=SAC_TAU, gamma=SAC_GAMMA,
             device=device,
         )
         replay_buffer = MultiHeadReplayBuffer(capacity=args.buffer_size)
@@ -246,7 +250,7 @@ def main():
                 replay_buffer.add(state, actions, reward, next_state, done)
                 state, action_mask = next_state, next_mask
 
-                if replay_buffer.size() > 1000:
+                if replay_buffer.size() > MINIMAL_BUFFER_SIZE:
                     for _ in range(args.updates_per_ep):
                         batch = replay_buffer.sample(args.batch_size)
                         transition_dict = {

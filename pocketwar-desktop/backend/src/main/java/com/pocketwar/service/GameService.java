@@ -80,7 +80,7 @@ public class GameService {
             Position p = piece.getPos();
             boolean onMountain = mountains.stream().anyMatch(m -> m.x() == p.x() && m.y() == p.y());
             if (onMountain) {
-                piece.setMountStunTurns(3);
+                piece.setMountStunTurns(2);
             }
         }
 
@@ -214,11 +214,15 @@ public class GameService {
     private static final double ARMY_HQ_ATK = 80;
     private static final double ARMY_HQ_DEF = 80;
 
-    private static final double DEBUFF_ARMY = 0.7;
-    private static final double DEBUFF_PLAYER = 0.6;
+    private static final double DEBUFF_ARMY = 0.6;
     private static final double DAMAGE_MIN = 30;
     private static final double TOWN_BUFF = 1.6;
     private static final double MOUNTAIN_BUFF = 1.3;
+
+    private static final PieceType[] ARMY_UNIT_TYPES = {
+            PieceType.TANK_BRIGADE, PieceType.ARTILLERY_REGIMENT,
+            PieceType.DIVISION, PieceType.DIVISION, PieceType.DIVISION
+    };
 
     private List<Position> positionsInCols(int colStart, int colEnd) {
         List<Position> ps = new ArrayList<>();
@@ -237,75 +241,120 @@ public class GameService {
 
     private List<Piece> initializePieces(Random rand) {
         List<Piece> pieces = new ArrayList<>();
+        Set<Position> occupied = new HashSet<>();
 
-        // ===== PLAYER_A (left side) =====
-        // 总部随机分布在 col 0-1
-        Position aHQPos = pickRandom(positionsInCols(0, 1), 1, rand).get(0);
+        // ===== PLAYER_A (蓝方 / 左) =====
+        Position aHQPos = pickRandom(positionsInCols(1, 3), 1, rand).get(0);
         pieces.add(createPiece("A-总部", Player.PLAYER_A, PieceType.PLAYER_HQ, aHQPos, null));
+        occupied.add(aHQPos);
 
-        // 军部随机分布在 col 2-3
-        List<Position> aArmyPositions = pickRandom(positionsInCols(2, 3), 3, rand);
-        pieces.add(createPiece("A-1军", Player.PLAYER_A, PieceType.ARMY_HQ, aArmyPositions.get(0), "A-总部"));
-        pieces.add(createPiece("A-2军", Player.PLAYER_A, PieceType.ARMY_HQ, aArmyPositions.get(1), "A-总部"));
-        pieces.add(createPiece("A-3军", Player.PLAYER_A, PieceType.ARMY_HQ, aArmyPositions.get(2), "A-总部"));
+        // 随机选择右边上下分界：7/9, 8/8, 9/7
+        int upperRows = 7 + rand.nextInt(3);
 
-        // 其余棋子随机分布在 col 4-10
-        List<Piece> aFront = new ArrayList<>();
-        aFront.add(createPiece("A-坦克1旅", Player.PLAYER_A, PieceType.TANK_BRIGADE, new Position(0, 0), "A-1军"));
-        aFront.add(createPiece("A-炮兵1团", Player.PLAYER_A, PieceType.ARTILLERY_REGIMENT, new Position(0, 0), "A-1军"));
-        aFront.add(createPiece("A-步兵1师", Player.PLAYER_A, PieceType.DIVISION, new Position(0, 0), "A-1军"));
-        aFront.add(createPiece("A-步兵2师", Player.PLAYER_A, PieceType.DIVISION, new Position(0, 0), "A-1军"));
-        aFront.add(createPiece("A-步兵3师", Player.PLAYER_A, PieceType.DIVISION, new Position(0, 0), "A-1军"));
-        aFront.add(createPiece("A-坦克2旅", Player.PLAYER_A, PieceType.TANK_BRIGADE, new Position(0, 0), "A-2军"));
-        aFront.add(createPiece("A-炮兵2团", Player.PLAYER_A, PieceType.ARTILLERY_REGIMENT, new Position(0, 0), "A-2军"));
-        aFront.add(createPiece("A-步兵4师", Player.PLAYER_A, PieceType.DIVISION, new Position(0, 0), "A-2军"));
-        aFront.add(createPiece("A-步兵5师", Player.PLAYER_A, PieceType.DIVISION, new Position(0, 0), "A-2军"));
-        aFront.add(createPiece("A-步兵6师", Player.PLAYER_A, PieceType.DIVISION, new Position(0, 0), "A-2军"));
-        aFront.add(createPiece("A-坦克3旅", Player.PLAYER_A, PieceType.TANK_BRIGADE, new Position(0, 0), "A-3军"));
-        aFront.add(createPiece("A-炮兵3团", Player.PLAYER_A, PieceType.ARTILLERY_REGIMENT, new Position(0, 0), "A-3军"));
-        aFront.add(createPiece("A-步兵7师", Player.PLAYER_A, PieceType.DIVISION, new Position(0, 0), "A-3军"));
-        aFront.add(createPiece("A-步兵8师", Player.PLAYER_A, PieceType.DIVISION, new Position(0, 0), "A-3军"));
-        aFront.add(createPiece("A-步兵9师", Player.PLAYER_A, PieceType.DIVISION, new Position(0, 0), "A-3军"));
+        String[] aArmyHQIds = {"A-1军", "A-2军", "A-3军"};
+        String[][] aArmyUnitIds = {
+                {"A-坦克1旅", "A-炮兵1团", "A-步兵1师", "A-步兵2师", "A-步兵3师"},
+                {"A-坦克2旅", "A-炮兵2团", "A-步兵4师", "A-步兵5师", "A-步兵6师"},
+                {"A-坦克3旅", "A-炮兵3团", "A-步兵7师", "A-步兵8师", "A-步兵9师"}
+        };
 
-        List<Position> aFrontPos = pickRandom(positionsInCols(4, 10), aFront.size(), rand);
-        for (int i = 0; i < aFront.size(); i++) {
-            aFront.get(i).setPos(aFrontPos.get(i));
-        }
-        pieces.addAll(aFront);
+        // 左区域 (col 2-6, row 3-12)
+        pieces.addAll(placeArmyInZone(rand, occupied,
+                aArmyHQIds[0], "A-总部", Player.PLAYER_A, aArmyUnitIds[0],
+                2, 6, 3, 12, 2, 11));
 
-        // ===== PLAYER_B (right side) =====
-        Position bHQPos = pickRandom(positionsInCols(24, 25), 1, rand).get(0);
+        // 右上半区域 (col 7-11, row 0 ~ upperRows-1)
+        pieces.addAll(placeArmyInZone(rand, occupied,
+                aArmyHQIds[1], "A-总部", Player.PLAYER_A, aArmyUnitIds[1],
+                7, 11, 0, upperRows - 1, 2, 11));
+
+        // 右下半区域 (col 7-11, row upperRows ~ 15)
+        pieces.addAll(placeArmyInZone(rand, occupied,
+                aArmyHQIds[2], "A-总部", Player.PLAYER_A, aArmyUnitIds[2],
+                7, 11, upperRows, BOARD_HEIGHT - 1, 2, 11));
+
+        // ===== PLAYER_B (红方 / 右) =====
+        Position bHQPos = pickRandom(positionsInCols(22, 24), 1, rand).get(0);
         pieces.add(createPiece("B-总部", Player.PLAYER_B, PieceType.PLAYER_HQ, bHQPos, null));
+        occupied.add(bHQPos);
 
-        List<Position> bArmyPositions = pickRandom(positionsInCols(22, 23), 3, rand);
-        pieces.add(createPiece("B-1军", Player.PLAYER_B, PieceType.ARMY_HQ, bArmyPositions.get(0), "B-总部"));
-        pieces.add(createPiece("B-2军", Player.PLAYER_B, PieceType.ARMY_HQ, bArmyPositions.get(1), "B-总部"));
-        pieces.add(createPiece("B-3军", Player.PLAYER_B, PieceType.ARMY_HQ, bArmyPositions.get(2), "B-总部"));
+        String[] bArmyHQIds = {"B-1军", "B-2军", "B-3军"};
+        String[][] bArmyUnitIds = {
+                {"B-坦克1旅", "B-炮兵1团", "B-步兵1师", "B-步兵2师", "B-步兵3师"},
+                {"B-坦克2旅", "B-炮兵2团", "B-步兵4师", "B-步兵5师", "B-步兵6师"},
+                {"B-坦克3旅", "B-炮兵3团", "B-步兵7师", "B-步兵8师", "B-步兵9师"}
+        };
 
-        List<Piece> bFront = new ArrayList<>();
-        bFront.add(createPiece("B-坦克1旅", Player.PLAYER_B, PieceType.TANK_BRIGADE, new Position(0, 0), "B-1军"));
-        bFront.add(createPiece("B-炮兵1团", Player.PLAYER_B, PieceType.ARTILLERY_REGIMENT, new Position(0, 0), "B-1军"));
-        bFront.add(createPiece("B-步兵1师", Player.PLAYER_B, PieceType.DIVISION, new Position(0, 0), "B-1军"));
-        bFront.add(createPiece("B-步兵2师", Player.PLAYER_B, PieceType.DIVISION, new Position(0, 0), "B-1军"));
-        bFront.add(createPiece("B-步兵3师", Player.PLAYER_B, PieceType.DIVISION, new Position(0, 0), "B-1军"));
-        bFront.add(createPiece("B-坦克2旅", Player.PLAYER_B, PieceType.TANK_BRIGADE, new Position(0, 0), "B-2军"));
-        bFront.add(createPiece("B-炮兵2团", Player.PLAYER_B, PieceType.ARTILLERY_REGIMENT, new Position(0, 0), "B-2军"));
-        bFront.add(createPiece("B-步兵4师", Player.PLAYER_B, PieceType.DIVISION, new Position(0, 0), "B-2军"));
-        bFront.add(createPiece("B-步兵5师", Player.PLAYER_B, PieceType.DIVISION, new Position(0, 0), "B-2军"));
-        bFront.add(createPiece("B-步兵6师", Player.PLAYER_B, PieceType.DIVISION, new Position(0, 0), "B-2军"));
-        bFront.add(createPiece("B-坦克3旅", Player.PLAYER_B, PieceType.TANK_BRIGADE, new Position(0, 0), "B-3军"));
-        bFront.add(createPiece("B-炮兵3团", Player.PLAYER_B, PieceType.ARTILLERY_REGIMENT, new Position(0, 0), "B-3军"));
-        bFront.add(createPiece("B-步兵7师", Player.PLAYER_B, PieceType.DIVISION, new Position(0, 0), "B-3军"));
-        bFront.add(createPiece("B-步兵8师", Player.PLAYER_B, PieceType.DIVISION, new Position(0, 0), "B-3军"));
-        bFront.add(createPiece("B-步兵9师", Player.PLAYER_B, PieceType.DIVISION, new Position(0, 0), "B-3军"));
+        // 右区域 (col 19-23, row 3-12) — 镜像蓝方左区域
+        pieces.addAll(placeArmyInZone(rand, occupied,
+                bArmyHQIds[0], "B-总部", Player.PLAYER_B, bArmyUnitIds[0],
+                19, 23, 3, 12, 14, 23));
 
-        List<Position> bFrontPos = pickRandom(positionsInCols(15, 21), bFront.size(), rand);
-        for (int i = 0; i < bFront.size(); i++) {
-            bFront.get(i).setPos(bFrontPos.get(i));
-        }
-        pieces.addAll(bFront);
+        // 左上半区域 (col 14-18, row 0 ~ upperRows-1)
+        pieces.addAll(placeArmyInZone(rand, occupied,
+                bArmyHQIds[1], "B-总部", Player.PLAYER_B, bArmyUnitIds[1],
+                14, 18, 0, upperRows - 1, 14, 23));
+
+        // 左下半区域 (col 14-18, row upperRows ~ 15)
+        pieces.addAll(placeArmyInZone(rand, occupied,
+                bArmyHQIds[2], "B-总部", Player.PLAYER_B, bArmyUnitIds[2],
+                14, 18, upperRows, BOARD_HEIGHT - 1, 14, 23));
 
         return pieces;
+    }
+
+    private List<Piece> placeArmyInZone(Random rand, Set<Position> occupied,
+                                        String armyHQId, String playerHQId, Player player,
+                                        String[] unitIds, int zoneXMin, int zoneXMax,
+                                        int zoneYMin, int zoneYMax, int sideXMin, int sideXMax) {
+        int radius = 4;
+
+        // 军部内部区域：从各方向向里缩 2 格（含军之间交界）
+        int hqXMin = zoneXMin + 2;
+        int hqXMax = zoneXMax - 2;
+        int hqYMin = zoneYMin + 2;
+        int hqYMax = zoneYMax - 2;
+
+        // 中心选在内部区域内，确保军部（距离≤2）一定落在内部区域
+        Position center = new Position(
+                hqXMin + rand.nextInt(hqXMax - hqXMin + 1),
+                hqYMin + rand.nextInt(hqYMax - hqYMin + 1));
+
+        List<Position> hqCandidates = new ArrayList<>();
+        List<Position> allCandidates = new ArrayList<>();
+        for (int y = 0; y < BOARD_HEIGHT; y++) {
+            for (int x = 0; x < BOARD_WIDTH; x++) {
+                if (x < sideXMin || x > sideXMax) continue;
+                Position pos = new Position(x, y);
+                if (occupied.contains(pos)) continue;
+                int dist = center.hexDistanceTo(pos);
+                if (dist <= radius) {
+                    allCandidates.add(pos);
+                    // 不在圈层最外两圈，且不在区域/交界边缘两格内
+                    if (dist <= radius - 2 && x >= hqXMin && x <= hqXMax
+                            && y >= hqYMin && y <= hqYMax) {
+                        hqCandidates.add(pos);
+                    }
+                }
+            }
+        }
+
+        // 军部从内部区域随机选择
+        Position hqPos = hqCandidates.get(rand.nextInt(hqCandidates.size()));
+        List<Piece> armyPieces = new ArrayList<>();
+        armyPieces.add(createPiece(armyHQId, player, PieceType.ARMY_HQ, hqPos, playerHQId));
+        occupied.add(hqPos);
+        allCandidates.remove(hqPos);
+
+        // 其余棋子随机分布在半径内
+        Collections.shuffle(allCandidates, rand);
+        for (int i = 0; i < unitIds.length; i++) {
+            Position unitPos = allCandidates.get(i);
+            armyPieces.add(createPiece(unitIds[i], player, ARMY_UNIT_TYPES[i], unitPos, armyHQId));
+            occupied.add(unitPos);
+        }
+
+        return armyPieces;
     }
 
     private List<Position> generateTowns(Random rand, int colStart, int colEnd) {
@@ -481,12 +530,18 @@ public class GameService {
             throw new IllegalArgumentException("No enemy at target position");
         }
 
+        // Sort targets by damage priority: non-HQ first, then ARMY_HQ, then PLAYER_HQ
+        int minPriority = targets.stream().mapToInt(this::getDamagePriority).min().getAsInt();
+        List<Piece> eligibleTargets = targets.stream()
+                .filter(t -> getDamagePriority(t) == minPriority)
+                .collect(Collectors.toList());
+
         Position oldPos = attacker.getPos();
 
         double atkA = getEffectiveAtk(attacker, state);
-        double atkPerTarget = Math.round(atkA / targets.size());
+        double atkPerTarget = Math.round(atkA / eligibleTargets.size());
 
-        for (Piece target : targets) {
+        for (Piece target : eligibleTargets) {
             double defB = getEffectiveDef(target, state);
             double baseDmg = atkPerTarget * (atkPerTarget / (atkPerTarget + defB));
             double deltaHp = Math.max(Math.round(baseDmg), DAMAGE_MIN);
@@ -529,12 +584,12 @@ public class GameService {
         return checkGameOverAndSwitchTurn(state, history);
     }
 
-    private double getEffectiveAtk(Piece piece, GameState state) {
+    double getEffectiveAtk(Piece piece, GameState state) {
         double mult = getDebuffMultiplier(piece, state) * getTerrainMultiplier(piece, state);
         return Math.round(piece.getAtk() * mult);
     }
 
-    private double getEffectiveDef(Piece piece, GameState state) {
+    double getEffectiveDef(Piece piece, GameState state) {
         double mult = getDebuffMultiplier(piece, state) * getTerrainMultiplier(piece, state);
         return Math.round(piece.getDef() * mult);
     }
@@ -546,11 +601,6 @@ public class GameService {
 
         if (piece.getParentPieceId() != null && destroyed.contains(piece.getParentPieceId())) {
             multiplier *= DEBUFF_ARMY;
-        }
-
-        String playerHQId = piece.getOwner() == Player.PLAYER_A ? "A-总部" : "B-总部";
-        if (destroyed.contains(playerHQId)) {
-            multiplier *= DEBUFF_PLAYER;
         }
 
         return multiplier;
@@ -712,7 +762,10 @@ public class GameService {
         boolean bHasPieces = state.getPieces().stream()
                 .anyMatch(p -> p.getOwner() == Player.PLAYER_B);
 
-        return !aHasPieces || !bHasPieces;
+        boolean aHQDestroyed = state.getDestroyedHeadquarters().contains("A-总部");
+        boolean bHQDestroyed = state.getDestroyedHeadquarters().contains("B-总部");
+
+        return !aHasPieces || !bHasPieces || aHQDestroyed || bHQDestroyed;
     }
 
     private boolean hasLegalActions(GameState state) {
@@ -789,6 +842,12 @@ public class GameService {
                 .filter(p -> p.getPos().x() == pos.x() && p.getPos().y() == pos.y()
                         && !p.getOwner().equals(owner))
                 .collect(Collectors.toList());
+    }
+
+    private int getDamagePriority(Piece piece) {
+        if (piece.getType() == PieceType.PLAYER_HQ) return 3;
+        if (piece.getType() == PieceType.ARMY_HQ || piece.getType() == PieceType.DIVISION_HQ) return 2;
+        return 1;
     }
 
     public GameState getState(String gameId) {

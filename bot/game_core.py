@@ -33,8 +33,7 @@ ARMY_HQ_HP = 300.0
 ARMY_HQ_ATK = 80.0
 ARMY_HQ_DEF = 80.0
 
-DEBUFF_ARMY = 0.7
-DEBUFF_PLAYER = 0.6
+DEBUFF_ARMY = 0.6
 DAMAGE_MIN = 30.0
 TOWN_BUFF = 1.6
 MOUNTAIN_BUFF = 1.3
@@ -183,7 +182,7 @@ class GameEngine:
         for p in state.pieces:
             xy = (p["pos"]["x"], p["pos"]["y"])
             if xy in mtn_set:
-                p["mountStunTurns"] = 3
+                p["mountStunTurns"] = 2
 
         self.state = state
         return state
@@ -215,7 +214,7 @@ class GameEngine:
                         continue
                     if d <= p["moveRange"] and self._can_move(p, x, y):
                         targets = self._pieces_at(x, y)
-                        if not any(t["owner"] != p["owner"] for t in targets):
+                        if len(targets) == 0:
                             actions.append(f"MOVE:{p['id']}:{x},{y}")
                     if 1 <= d <= p["attackRange"] and self._has_enemy_at(x, y, p["owner"]):
                         actions.append(f"ATTACK:{p['id']}:{x},{y}")
@@ -266,12 +265,24 @@ class GameEngine:
             if not targets:
                 raise ValueError("No enemy at target")
 
-            atk_a = self._effective_atk(piece)
+            # Damage priority: non-HQ(1) → ARMY_HQ(2) → PLAYER_HQ(3)
+            def dmg_priority(t):
+                if t["type"] == "PLAYER_HQ":
+                    return 3
+                if t["type"] == "ARMY_HQ":
+                    return 2
+                return 1
 
-            target_ids = [t["id"] for t in targets]
-            for t in targets:
+            min_prio = min(dmg_priority(t) for t in targets)
+            eligible = [t for t in targets if dmg_priority(t) == min_prio]
+
+            atk_a = self._effective_atk(piece)
+            atk_per_target = round(atk_a / len(eligible))
+
+            target_ids = []
+            for t in eligible:
                 def_b = self._effective_def(t)
-                base_dmg = atk_a * (atk_a / (atk_a + def_b))
+                base_dmg = atk_per_target * (atk_per_target / (atk_per_target + def_b))
                 dmg = max(round(base_dmg), DAMAGE_MIN)
                 new_hp = round(t["hp"] - dmg)
                 if new_hp <= 0:
@@ -280,6 +291,7 @@ class GameEngine:
                     self.state.pieces.remove(t)
                 else:
                     t["hp"] = new_hp
+                target_ids.append(t["id"])
 
             piece["hasMoved"] = True
             piece["actionType"] = "ATTACK"
@@ -288,11 +300,9 @@ class GameEngine:
                 "targetIds": target_ids,
             })
 
-            a = any(p["owner"] == "PLAYER_A" for p in self.state.pieces)
-            b = any(p["owner"] == "PLAYER_B" for p in self.state.pieces)
-            if not a or not b:
+            if self._is_game_over():
                 self.state.is_game_over = True
-                self.state.winner = "PLAYER_A" if a else "PLAYER_B"
+                self.state.winner = self.state.current_turn
             return False
 
         raise ValueError(f"Unknown action type: {atype}")
@@ -374,9 +384,6 @@ class GameEngine:
         m = 1.0
         if piece["parentPieceId"] and piece["parentPieceId"] in self.state.destroyed_hq:
             m *= DEBUFF_ARMY
-        hq_id = "A-总部" if piece["owner"] == "PLAYER_A" else "B-总部"
-        if hq_id in self.state.destroyed_hq:
-            m *= DEBUFF_PLAYER
         return m
 
     def _effective_atk(self, piece):
@@ -388,7 +395,9 @@ class GameEngine:
     def _is_game_over(self):
         a = any(p["owner"] == "PLAYER_A" for p in self.state.pieces)
         b = any(p["owner"] == "PLAYER_B" for p in self.state.pieces)
-        return not a or not b
+        a_hq_dead = "A-总部" in self.state.destroyed_hq
+        b_hq_dead = "B-总部" in self.state.destroyed_hq
+        return not a or not b or a_hq_dead or b_hq_dead
 
     def _has_legal_actions(self):
         for p in self.state.pieces:
@@ -410,7 +419,8 @@ class GameEngine:
                     if d > rng:
                         continue
                     if d <= p["moveRange"] and self._can_move(p, x, y):
-                        return True
+                        if len(self._pieces_at(x, y)) == 0:
+                            return True
                     if 1 <= d <= p["attackRange"] and self._can_attack(p, x, y):
                         return True
         return False
@@ -437,7 +447,11 @@ class GameEngine:
         if self._is_game_over():
             s.is_game_over = True
             a_alive = any(p["owner"] == "PLAYER_A" for p in s.pieces)
-            s.winner = "PLAYER_A" if a_alive else "PLAYER_B"
+            b_alive = any(p["owner"] == "PLAYER_B" for p in s.pieces)
+            if "A-总部" in s.destroyed_hq or not a_alive:
+                s.winner = "PLAYER_B"
+            elif "B-总部" in s.destroyed_hq or not b_alive:
+                s.winner = "PLAYER_A"
             return True
 
         if not self._has_legal_actions():
@@ -474,72 +488,117 @@ class GameEngine:
 
     def _init_pieces(self):
         pieces = []
+        occupied = set()
 
-        # ── PLAYER_A ──
-        hq_pos = self._pick(self._positions_in_cols(0, 1), 1)[0]
-        pieces.append(make_piece("A-总部", "PLAYER_A", "PLAYER_HQ", hq_pos[0], hq_pos[1]))
+        # ── PLAYER_A (蓝方 / 左) ──
+        a_hq_xy = self._pick(self._positions_in_cols(1, 3), 1)[0]
+        pieces.append(make_piece("A-总部", "PLAYER_A", "PLAYER_HQ", a_hq_xy[0], a_hq_xy[1]))
+        occupied.add(a_hq_xy)
 
-        army_pos = self._pick(self._positions_in_cols(2, 3), 3)
-        pieces.append(make_piece("A-1军", "PLAYER_A", "ARMY_HQ", army_pos[0][0], army_pos[0][1], "A-总部"))
-        pieces.append(make_piece("A-2军", "PLAYER_A", "ARMY_HQ", army_pos[1][0], army_pos[1][1], "A-总部"))
-        pieces.append(make_piece("A-3军", "PLAYER_A", "ARMY_HQ", army_pos[2][0], army_pos[2][1], "A-总部"))
+        # 随机选择右边上下分界：7/9, 8/8, 9/7
+        upper_rows = 7 + self.rand.randint(0, 2)
 
-        front = []
-        front.append(make_piece("A-坦克1旅", "PLAYER_A", "TANK_BRIGADE", 0, 0, "A-1军"))
-        front.append(make_piece("A-炮兵1团", "PLAYER_A", "ARTILLERY_REGIMENT", 0, 0, "A-1军"))
-        front.append(make_piece("A-步兵1师", "PLAYER_A", "DIVISION", 0, 0, "A-1军"))
-        front.append(make_piece("A-步兵2师", "PLAYER_A", "DIVISION", 0, 0, "A-1军"))
-        front.append(make_piece("A-步兵3师", "PLAYER_A", "DIVISION", 0, 0, "A-1军"))
-        front.append(make_piece("A-坦克2旅", "PLAYER_A", "TANK_BRIGADE", 0, 0, "A-2军"))
-        front.append(make_piece("A-炮兵2团", "PLAYER_A", "ARTILLERY_REGIMENT", 0, 0, "A-2军"))
-        front.append(make_piece("A-步兵4师", "PLAYER_A", "DIVISION", 0, 0, "A-2军"))
-        front.append(make_piece("A-步兵5师", "PLAYER_A", "DIVISION", 0, 0, "A-2军"))
-        front.append(make_piece("A-步兵6师", "PLAYER_A", "DIVISION", 0, 0, "A-2军"))
-        front.append(make_piece("A-坦克3旅", "PLAYER_A", "TANK_BRIGADE", 0, 0, "A-3军"))
-        front.append(make_piece("A-炮兵3团", "PLAYER_A", "ARTILLERY_REGIMENT", 0, 0, "A-3军"))
-        front.append(make_piece("A-步兵7师", "PLAYER_A", "DIVISION", 0, 0, "A-3军"))
-        front.append(make_piece("A-步兵8师", "PLAYER_A", "DIVISION", 0, 0, "A-3军"))
-        front.append(make_piece("A-步兵9师", "PLAYER_A", "DIVISION", 0, 0, "A-3军"))
+        a_army_hq_ids = ["A-1军", "A-2军", "A-3军"]
+        a_army_unit_ids = [
+            ["A-坦克1旅", "A-炮兵1团", "A-步兵1师", "A-步兵2师", "A-步兵3师"],
+            ["A-坦克2旅", "A-炮兵2团", "A-步兵4师", "A-步兵5师", "A-步兵6师"],
+            ["A-坦克3旅", "A-炮兵3团", "A-步兵7师", "A-步兵8师", "A-步兵9师"],
+        ]
 
-        fpos = self._pick(self._positions_in_cols(4, 10), len(front))
-        for i, (fx, fy) in enumerate(fpos):
-            front[i]["pos"]["x"] = fx
-            front[i]["pos"]["y"] = fy
-        pieces.extend(front)
+        # 左区域 (col 2-6, row 3-12)
+        pieces.extend(self._place_in_zone(occupied,
+            a_army_hq_ids[0], "A-总部", "PLAYER_A", a_army_unit_ids[0],
+            2, 6, 3, 12, 2, 11))
 
-        # ── PLAYER_B ──
-        hq_pos = self._pick(self._positions_in_cols(24, 25), 1)[0]
-        pieces.append(make_piece("B-总部", "PLAYER_B", "PLAYER_HQ", hq_pos[0], hq_pos[1]))
+        # 右上半区域 (col 7-11, row 0 ~ upper_rows-1)
+        pieces.extend(self._place_in_zone(occupied,
+            a_army_hq_ids[1], "A-总部", "PLAYER_A", a_army_unit_ids[1],
+            7, 11, 0, upper_rows - 1, 2, 11))
 
-        army_pos = self._pick(self._positions_in_cols(22, 23), 3)
-        pieces.append(make_piece("B-1军", "PLAYER_B", "ARMY_HQ", army_pos[0][0], army_pos[0][1], "B-总部"))
-        pieces.append(make_piece("B-2军", "PLAYER_B", "ARMY_HQ", army_pos[1][0], army_pos[1][1], "B-总部"))
-        pieces.append(make_piece("B-3军", "PLAYER_B", "ARMY_HQ", army_pos[2][0], army_pos[2][1], "B-总部"))
+        # 右下半区域 (col 7-11, row upper_rows ~ 15)
+        pieces.extend(self._place_in_zone(occupied,
+            a_army_hq_ids[2], "A-总部", "PLAYER_A", a_army_unit_ids[2],
+            7, 11, upper_rows, BOARD_H - 1, 2, 11))
 
-        front = []
-        front.append(make_piece("B-坦克1旅", "PLAYER_B", "TANK_BRIGADE", 0, 0, "B-1军"))
-        front.append(make_piece("B-炮兵1团", "PLAYER_B", "ARTILLERY_REGIMENT", 0, 0, "B-1军"))
-        front.append(make_piece("B-步兵1师", "PLAYER_B", "DIVISION", 0, 0, "B-1军"))
-        front.append(make_piece("B-步兵2师", "PLAYER_B", "DIVISION", 0, 0, "B-1军"))
-        front.append(make_piece("B-步兵3师", "PLAYER_B", "DIVISION", 0, 0, "B-1军"))
-        front.append(make_piece("B-坦克2旅", "PLAYER_B", "TANK_BRIGADE", 0, 0, "B-2军"))
-        front.append(make_piece("B-炮兵2团", "PLAYER_B", "ARTILLERY_REGIMENT", 0, 0, "B-2军"))
-        front.append(make_piece("B-步兵4师", "PLAYER_B", "DIVISION", 0, 0, "B-2军"))
-        front.append(make_piece("B-步兵5师", "PLAYER_B", "DIVISION", 0, 0, "B-2军"))
-        front.append(make_piece("B-步兵6师", "PLAYER_B", "DIVISION", 0, 0, "B-2军"))
-        front.append(make_piece("B-坦克3旅", "PLAYER_B", "TANK_BRIGADE", 0, 0, "B-3军"))
-        front.append(make_piece("B-炮兵3团", "PLAYER_B", "ARTILLERY_REGIMENT", 0, 0, "B-3军"))
-        front.append(make_piece("B-步兵7师", "PLAYER_B", "DIVISION", 0, 0, "B-3军"))
-        front.append(make_piece("B-步兵8师", "PLAYER_B", "DIVISION", 0, 0, "B-3军"))
-        front.append(make_piece("B-步兵9师", "PLAYER_B", "DIVISION", 0, 0, "B-3军"))
+        # ── PLAYER_B (红方 / 右) ──
+        b_hq_xy = self._pick(self._positions_in_cols(22, 24), 1)[0]
+        pieces.append(make_piece("B-总部", "PLAYER_B", "PLAYER_HQ", b_hq_xy[0], b_hq_xy[1]))
+        occupied.add(b_hq_xy)
 
-        fpos = self._pick(self._positions_in_cols(15, 21), len(front))
-        for i, (fx, fy) in enumerate(fpos):
-            front[i]["pos"]["x"] = fx
-            front[i]["pos"]["y"] = fy
-        pieces.extend(front)
+        b_army_hq_ids = ["B-1军", "B-2军", "B-3军"]
+        b_army_unit_ids = [
+            ["B-坦克1旅", "B-炮兵1团", "B-步兵1师", "B-步兵2师", "B-步兵3师"],
+            ["B-坦克2旅", "B-炮兵2团", "B-步兵4师", "B-步兵5师", "B-步兵6师"],
+            ["B-坦克3旅", "B-炮兵3团", "B-步兵7师", "B-步兵8师", "B-步兵9师"],
+        ]
+
+        # 右区域 (col 19-23, row 3-12) — 镜像蓝方左区域
+        pieces.extend(self._place_in_zone(occupied,
+            b_army_hq_ids[0], "B-总部", "PLAYER_B", b_army_unit_ids[0],
+            19, 23, 3, 12, 14, 23))
+
+        # 左上半区域 (col 14-18, row 0 ~ upper_rows-1)
+        pieces.extend(self._place_in_zone(occupied,
+            b_army_hq_ids[1], "B-总部", "PLAYER_B", b_army_unit_ids[1],
+            14, 18, 0, upper_rows - 1, 14, 23))
+
+        # 左下半区域 (col 14-18, row upper_rows ~ 15)
+        pieces.extend(self._place_in_zone(occupied,
+            b_army_hq_ids[2], "B-总部", "PLAYER_B", b_army_unit_ids[2],
+            14, 18, upper_rows, BOARD_H - 1, 14, 23))
 
         return pieces
+
+    def _place_in_zone(self, occupied,
+                       army_hq_id, player_hq_id, player,
+                       unit_ids, zone_x_min, zone_x_max,
+                       zone_y_min, zone_y_max, side_x_min, side_x_max):
+        radius = 4
+        army_unit_types = ["TANK_BRIGADE", "ARTILLERY_REGIMENT",
+                           "DIVISION", "DIVISION", "DIVISION"]
+
+        # 军部内部区域：从各方向向里缩 2 格（含军之间交界）
+        hq_x_min = zone_x_min + 2
+        hq_x_max = zone_x_max - 2
+        hq_y_min = zone_y_min + 2
+        hq_y_max = zone_y_max - 2
+
+        # 中心选在内部区域内，确保军部（距离≤2）一定落在内部区域
+        cx = hq_x_min + self.rand.randint(0, hq_x_max - hq_x_min)
+        cy = hq_y_min + self.rand.randint(0, hq_y_max - hq_y_min)
+
+        hq_candidates = []
+        all_candidates = []
+        for y in range(BOARD_H):
+            for x in range(BOARD_W):
+                if x < side_x_min or x > side_x_max:
+                    continue
+                if (x, y) in occupied:
+                    continue
+                d = hex_distance(cx, cy, x, y)
+                if d <= radius:
+                    all_candidates.append((x, y))
+                    # 不在圈层最外两圈，且不在区域/交界边缘两格内
+                    if d <= radius - 2 and hq_x_min <= x <= hq_x_max and hq_y_min <= y <= hq_y_max:
+                        hq_candidates.append((x, y))
+
+        # 军部从内部区域随机选择
+        hq_xy = hq_candidates[self.rand.randint(0, len(hq_candidates) - 1)]
+        army_pieces = []
+        army_pieces.append(make_piece(army_hq_id, player, "ARMY_HQ",
+                                      hq_xy[0], hq_xy[1], player_hq_id))
+        occupied.add(hq_xy)
+        all_candidates = [c for c in all_candidates if c != hq_xy]
+
+        # 其余单位随机分布在半径内
+        self.rand.shuffle(all_candidates)
+        for i, uid in enumerate(unit_ids):
+            ux, uy = all_candidates[i]
+            army_pieces.append(make_piece(uid, player, army_unit_types[i],
+                                          ux, uy, army_hq_id))
+            occupied.add((ux, uy))
+
+        return army_pieces
 
     # ──────── perturbation ────────
     def _perturb_positions(self, pieces, strength):

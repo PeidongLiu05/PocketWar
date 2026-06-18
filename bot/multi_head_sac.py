@@ -4,6 +4,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import collections
 import random
+from bot.config import SAC_HIDDEN_DIM, SAC_INITIAL_ALPHA
 
 # ------------------------- 经验回放缓冲区 -------------------------
 class MultiHeadReplayBuffer:
@@ -32,7 +33,7 @@ class MultiHeadPolicyNet(nn.Module):
     输入：状态图像 (C, H, W)
     输出：每个棋子的动作概率分布 logits，shape = (batch, num_agents, max_actions_per_agent)
     """
-    def __init__(self, state_shape, num_agents, max_actions_per_agent, hidden_dim=256):
+    def __init__(self, state_shape, num_agents, max_actions_per_agent, hidden_dim=SAC_HIDDEN_DIM):
         super().__init__()
         self.num_agents = num_agents
         self.max_actions = max_actions_per_agent
@@ -71,7 +72,7 @@ class CentralizedQNet(nn.Module):
     输入：状态图像 + 所有棋子的动作（拼接）
     输出：标量 Q 值
     """
-    def __init__(self, state_shape, num_agents, max_actions_per_agent, hidden_dim=256):
+    def __init__(self, state_shape, num_agents, max_actions_per_agent, hidden_dim=SAC_HIDDEN_DIM):
         super().__init__()
         self.max_actions = max_actions_per_agent
         c, h, w = state_shape
@@ -139,7 +140,7 @@ class MultiHeadSAC:
         self.critic_1_optimizer = torch.optim.Adam(self.critic_1.parameters(), lr=critic_lr)
         self.critic_2_optimizer = torch.optim.Adam(self.critic_2.parameters(), lr=critic_lr)
 
-        self.log_alpha = torch.tensor(np.log(0.01), dtype=torch.float, requires_grad=True, device=device)
+        self.log_alpha = torch.tensor(np.log(SAC_INITIAL_ALPHA), dtype=torch.float, requires_grad=True, device=device)
         self.log_alpha_optimizer = torch.optim.Adam([self.log_alpha], lr=alpha_lr)
         self.target_entropy = target_entropy  # 通常为 -max_actions_per_agent
         self.gamma = gamma

@@ -12,14 +12,15 @@ from bot.actions import (
     ACTIONS_PER_AGENT,
 )
 from bot.state import build_state, hex_distance
-from bot.reward import snap_pieces, calculate_reward, build_terrain_lookup
+from bot.reward import snap_pieces, build_terrain_lookup, calculate_warmup_reward, calculate_selfplay_reward
 from bot.game_core import GameEngine
 
 
 class PocketWarEnv:
-    def __init__(self, base_url="http://localhost:8080"):
+    def __init__(self, base_url="http://localhost:8080", phase="warmup"):
         self.session = requests.Session()
         self.base_url = base_url.rstrip("/")
+        self.phase = phase
         self.game_id = None
         self.state_data = None
         self.legal_action_strs = []
@@ -147,24 +148,40 @@ class PocketWarEnv:
         curr_snap = snap_pieces(self.state_data["pieces"])
 
         if self.done:
-            reward = calculate_reward(
-                prev_snap, curr_snap, terrain_lookup,
-                self.current_player, True, self.winner,
-                self.turn_actions, self.crossed_midline_set,
-                has_waste,
-            )
+            if self.phase == "warmup":
+                reward = calculate_warmup_reward(
+                    prev_snap, curr_snap, terrain_lookup,
+                    self.current_player, True, self.winner,
+                    self.turn_actions, self.crossed_midline_set,
+                    has_waste, env=self,
+                )
+            else:
+                reward = calculate_selfplay_reward(
+                    prev_snap, curr_snap, terrain_lookup,
+                    self.current_player, True, self.winner,
+                    self.turn_actions, self.crossed_midline_set,
+                    has_waste, env=self,
+                )
             next_state, next_mask, _ = self._rebuild()
             return next_state, next_mask, reward, True, {"winner": self.winner}
 
         old_player = self.current_player
         self.current_player = self.state_data.get("currentTurn", self.current_player)
 
-        reward = calculate_reward(
-            prev_snap, curr_snap, terrain_lookup,
-            old_player, False, None,
-            self.turn_actions, self.crossed_midline_set,
-            has_waste,
-        )
+        if self.phase == "warmup":
+            reward = calculate_warmup_reward(
+                prev_snap, curr_snap, terrain_lookup,
+                old_player, False, None,
+                self.turn_actions, self.crossed_midline_set,
+                has_waste, env=self,
+            )
+        else:
+            reward = calculate_selfplay_reward(
+                prev_snap, curr_snap, terrain_lookup,
+                old_player, False, None,
+                self.turn_actions, self.crossed_midline_set,
+                has_waste, env=self,
+            )
 
         next_state, next_mask, _ = self._rebuild()
 
@@ -217,9 +234,10 @@ class PocketWarEnv:
 
 
 class LocalPocketWarEnv:
-    def __init__(self, seed=None):
+    def __init__(self, seed=None, phase="warmup"):
         self.engine = GameEngine()
         self.seed = seed
+        self.phase = phase
         self.game_id = None
         self.state_data = None
         self.legal_action_strs = []
@@ -323,24 +341,40 @@ class LocalPocketWarEnv:
         curr_snap = snap_pieces(self.state_data["pieces"])
 
         if self.done:
-            reward = calculate_reward(
-                prev_snap, curr_snap, terrain_lookup,
-                self.current_player, True, self.winner,
-                self.turn_actions, self.crossed_midline_set,
-                has_waste,
-            )
+            if self.phase == "warmup":
+                reward = calculate_warmup_reward(
+                    prev_snap, curr_snap, terrain_lookup,
+                    self.current_player, True, self.winner,
+                    self.turn_actions, self.crossed_midline_set,
+                    has_waste, env=self,
+                )
+            else:
+                reward = calculate_selfplay_reward(
+                    prev_snap, curr_snap, terrain_lookup,
+                    self.current_player, True, self.winner,
+                    self.turn_actions, self.crossed_midline_set,
+                    has_waste, env=self,
+                )
             next_state, next_mask, _ = self._rebuild()
             return next_state, next_mask, reward, True, {"winner": self.winner}
 
         old_player = self.current_player
         self.current_player = self.state_data.get("currentTurn", self.current_player)
 
-        reward = calculate_reward(
-            prev_snap, curr_snap, terrain_lookup,
-            old_player, False, None,
-            self.turn_actions, self.crossed_midline_set,
-            has_waste,
-        )
+        if self.phase == "warmup":
+            reward = calculate_warmup_reward(
+                prev_snap, curr_snap, terrain_lookup,
+                old_player, False, None,
+                self.turn_actions, self.crossed_midline_set,
+                has_waste, env=self,
+            )
+        else:
+            reward = calculate_selfplay_reward(
+                prev_snap, curr_snap, terrain_lookup,
+                old_player, False, None,
+                self.turn_actions, self.crossed_midline_set,
+                has_waste, env=self,
+            )
 
         next_state, next_mask, _ = self._rebuild()
 

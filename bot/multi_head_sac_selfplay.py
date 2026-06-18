@@ -16,8 +16,13 @@ import torch
 import torch.nn.functional as F
 from tqdm import tqdm
 from bot.multi_head_sac import MultiHeadSAC, MultiHeadReplayBuffer, MultiHeadPolicyNet
-from bot.reward import snap_pieces, calculate_reward, build_terrain_lookup, warmup_reward
+from bot.reward import snap_pieces, build_terrain_lookup, calculate_warmup_reward
 from bot.live_plot import LivePlot
+from bot.config import (
+    PERTURB_SEED, MAX_TURNS, MINIMAL_BUFFER_SIZE, CHECKPOINT_DIR,
+    LOG_INTERVAL, WARMUP_EPISODES, SELFPLAY_EPISODES,
+    OPPONENT_TAU, HARD_RESET_FREQ, BATCH_SIZE, UPDATES_PER_EPISODE,
+)
 
 
 class SelfPlayMultiHeadSAC(MultiHeadSAC):
@@ -67,8 +72,6 @@ def static_action(num_agents):
 # 渐进式随机扰动 (后端实现)
 # ------------------------------------------------------------
 
-PERTURB_SEED = 42
-
 def strength_schedule(ep, warmup_episodes):
     """
     分段线性强度调度:
@@ -100,10 +103,10 @@ def turn_reward_from_perspective(env, prev_snap, perspective):
         env.state_data.get("towns", []),
         env.state_data.get("mountains", []),
     )
-    reward = calculate_reward(
+    reward = calculate_warmup_reward(
         prev_snap, curr_snap, terrain_lookup,
         perspective, False, None,
-        [], set(), False,
+        [], set(), False, env=None,
     )
     return reward, curr_snap
 
@@ -115,7 +118,7 @@ def step_turn(env, actions, perspective):
     return next_state, next_mask, turn_reward, done, info
 
 
-def self_play_game(env, agent, num_agents, max_turns=5000):
+def self_play_game(env, agent, num_agents, max_turns=MAX_TURNS):
     """
     Play one full self-play game.
     Returns (trajectories, winner).
@@ -159,18 +162,18 @@ def self_play_game(env, agent, num_agents, max_turns=5000):
 
 
 def train_selfplay(env, agent, replay_buffer,
-                   warmup_episodes=500,
-                   selfplay_episodes=5000,
-                   tau=0.005,
-                   hard_reset_freq=200,
-                   updates_per_episode=3,
-                   batch_size=256,
-                   minimal_buffer_size=1000,
-                   checkpoint_dir="checkpoints",
+                   warmup_episodes=WARMUP_EPISODES,
+                   selfplay_episodes=SELFPLAY_EPISODES,
+                   tau=OPPONENT_TAU,
+                   hard_reset_freq=HARD_RESET_FREQ,
+                   updates_per_episode=UPDATES_PER_EPISODE,
+                   batch_size=BATCH_SIZE,
+                   minimal_buffer_size=MINIMAL_BUFFER_SIZE,
+                   checkpoint_dir=CHECKPOINT_DIR,
                    start_episode=0,
                    interrupt_check=None):
     os.makedirs(checkpoint_dir, exist_ok=True)
-    log_interval = 100
+    log_interval = LOG_INTERVAL
 
     # Phase 1: Warmup with static opponent
     print("Phase 1: Warmup with static opponent")
@@ -197,7 +200,18 @@ def train_selfplay(env, agent, replay_buffer,
                 red_actions = agent.take_action(state_before, mask_before)
                 next_state, next_mask, _, done, info = env.step(red_actions)
                 curr_snap = snap_pieces(env.state_data["pieces"])
-                red_reward = warmup_reward(prev_snap, curr_snap, env, "PLAYER_A", midline_set)
+                terrain_lookup = build_terrain_lookup(
+                    env.state_data.get("towns", []),
+                    env.state_data.get("mountains", []),
+                )
+                remaining = [s for s in env.legal_action_strs
+                             if s != "END_TURN:" and not s.startswith("END_TURN")]
+                red_reward = calculate_warmup_reward(
+                    prev_snap, curr_snap, terrain_lookup,
+                    "PLAYER_A", env.done, env.winner,
+                    env.turn_actions, midline_set,
+                    len(remaining) > 0, env=env,
+                )
                 replay_buffer.add(state_before, red_actions, red_reward, next_state, done)
                 state, mask = next_state, next_mask
                 episode_return += red_reward

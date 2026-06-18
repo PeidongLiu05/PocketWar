@@ -3,8 +3,8 @@
 ============================================
 
 [环境要求]
-  - Python 3.8+, 依赖: torch, numpy, requests, tqdm
-  - conda env RL 已包含全部依赖
+  - Python 3.11+, 依赖: torch, numpy, requests, tqdm
+  - 推荐: C:\Develop\msys64\ucrt64\bin\python.exe
   - Java 后端: 仅在 --http 或 --play 模式需要
 
 [引擎模式]
@@ -12,10 +12,18 @@
   无需启动 Java 后端，启动更快，调试更方便
   如需连接 Java 后端: python -m bot.trainer --http
 
+[超参数配置]
+  所有超参数集中在 bot/config.py，包括:
+  - SAC 算法: actor_lr=3e-4, critic_lr=3e-3, alpha_lr=3e-4,
+              tau=0.005, gamma=0.99, hidden_dim=256
+  - 训练调度: warmup=500, selfplay=5000, batch_size=256,
+              updates_per_ep=3, buffer_size=100000
+  - 覆盖即改 config.py 或在命令行传参
+
 [普通训练]
   python -m bot.trainer
   python -m bot.trainer --episodes 5000
-  每100轮输出日志 + 保存 checkpoint (checkpoints/checkpoint_ep{ep}.pth)
+  每50轮输出日志 + 每100轮保存 checkpoint
 
 [从 checkpoint 恢复训练]
   python -m bot.trainer --checkpoint checkpoints/checkpoint_ep500.pth
@@ -24,9 +32,10 @@
 [自我博弈训练 (两阶段)]
   python -m bot.trainer --selfplay
   python -m bot.trainer --selfplay --warmup 500 --selfplay-episodes 5000
-  阶段1: 预热 (对手静止, 渐进扰动, seed=42) → 阶段2: 对手网络软更新
-  预热每100轮保存 warmup_checkpoint_ep{ep}.pth, 结束时保存 warmup_actor.pth
-  自对弈每100轮保存 checkpoint_ep{total_ep}.pth (含对手网络 + 优化器)
+  阶段1 (Warmup): 对手静止，渐进扰动(seed=42)，奖励函数 warmup (前进+10/步，伤害×0.05)
+  阶段2 (Selfplay): 对手网络软更新，奖励函数 selfplay (前进+5/步，伤害×0.03，残血惩罚)
+  预热每50轮日志 + 每100轮保存 warmup_checkpoint_ep{ep}.pth
+  自对弈每100轮保存 checkpoint_ep{ep}.pth
 
 [自我博弈 + 从 checkpoint 恢复]
   python -m bot.trainer --selfplay --checkpoint checkpoints/checkpoint_ep1500.pth
@@ -36,8 +45,8 @@
   python -m bot.trainer --http --play --game-id <UUID>
 
 [交互式调试]
-  python -m bot.test_interactive                             # 自动连前端 (HTTP)
-  python -m bot.test_interactive --local                     # 本地引擎
+  python -m bot.test_interactive                              # 自动连前端 (HTTP)
+  python -m bot.test_interactive --local                      # 本地引擎
   python -m bot.test_interactive --local --seed 42 --strength 0.3
   命令:
     R = reset (seed=42, strength=当前值)
@@ -45,19 +54,32 @@
     Q = 退出
     (HTTP 模式额外: L <id> = 加载对局, S = 同步前端)
 
+[超参数基准测试]
+  python -m bot.benchmark_hparams                             # 单配置测试
+  python -m bot.benchmark_hparams --sweep                     # 批量扫描 batch_size × updates
+  python -m bot.benchmark_hparams --sweep-batch               # 扫描 batch_size 64~512
+  python -m bot.benchmark_hparams --sweep-updates             # 扫描 updates_per_ep 1~10
+  python -m bot.benchmark_hparams --batch-size 128 --updates 5 --episodes 3
+  输出: FPS (环境推断), UPS (训练更新), 估算总训练时间
+
+[模型导出 ONNX]
+  python -m bot.export_onnx --checkpoint checkpoints/warmup_actor.pth --output model.onnx
+  python -m bot.export_onnx --checkpoint checkpoints/checkpoint_ep500.pth
+
 [参数说明]
-  --episodes N           训练总轮数 (默认 1000)
-  --warmup N             热身轮数 (默认 500)
-  --selfplay-episodes N  自我博弈轮数 (默认 5000)
-  --tau N                对手软更新系数 (默认 0.005)
-  --hard-reset-freq N    对手硬复制频率 (默认 200)
-  --batch-size N         批大小 (默认 64)
-  --buffer-size N        回放缓冲区容量 (默认 100000)
-  --checkpoint PATH      从 checkpoint 文件恢复
-  --checkpoint-dir DIR   checkpoint 保存目录 (默认 checkpoints/)
-  --http                 使用 Java 后端 HTTP API (默认使用本地引擎)
-  --seed N               固定随机种子 (默认 42)
-  --strength F           扰动强度 0-1 (默认 0)
+  --episodes N            普通训练总轮数 (默认 1000)
+  --warmup N              热身轮数 (默认 500)
+  --selfplay-episodes N   自我博弈轮数 (默认 5000)
+  --tau N                 对手软更新系数 (默认 0.005)
+  --hard-reset-freq N     对手硬复制频率 (默认 200)
+  --batch-size N          批大小 (默认 256)
+  --updates-per-ep N      每轮梯度更新次数 (默认 3)
+  --buffer-size N         回放缓冲区容量 (默认 100000)
+  --checkpoint PATH       从 checkpoint 文件恢复
+  --checkpoint-dir DIR    checkpoint 保存目录 (默认 checkpoints/)
+  --http                  使用 Java 后端 HTTP API (默认使用本地引擎)
+  --seed N                固定随机种子 (test_interactive 模式, 默认 42)
+  --strength F            扰动强度 0-1 (test_interactive 模式, 默认 0)
 
 [检查点文件命名规则]
   checkpoints/
@@ -65,8 +87,23 @@
     warmup_checkpoint_ep{ep}.pth   预热阶段中间保存
     checkpoint_ep{ep}.pth          普通训练 / 自对弈阶段保存
 
+[奖励函数说明]
+  预热阶段 (Warmup):
+    - 攻击奖励 = 伤害值 × 0.05
+    - 前进 +10/步，后退 -10/步，平行 -3/步
+    - 静止 -5/棋子，回合浪费 -10
+    - 鼓励推进，严厉惩罚徘徊
+  自对弈阶段 (Selfplay):
+    - 攻击奖励 = 伤害值 × 0.03
+    - 前进 +5/步 (敌方半场 +2.5)，后退 -10/步，平行 -3/步
+    - 残血 (<30%) 在敌方半场前进 -5
+    - 静止 -2/棋子，敌方半场存活 +2/棋/回合
+    - 平衡攻防，阻止无谓牺牲
+
 [典型工作流]
-  1. 本地训练 (推荐):  python -m bot.trainer --selfplay
-  2. 中断后恢复:        python -m bot.trainer --selfplay --checkpoint checkpoints/checkpoint_ep2500.pth
-  3. 连接前端:          python -m bot.trainer --http --play
-  4. 验证扰动:          python -m bot.test_interactive --local --seed 42 --strength 0.5
+  1. 本地训练 (推荐):      python -m bot.trainer --selfplay
+  2. 中断后恢复:            python -m bot.trainer --selfplay --checkpoint checkpoints/checkpoint_ep2500.pth
+  3. 连接前端:              python -m bot.trainer --http --play
+  4. 验证扰动:              python -m bot.test_interactive --local --seed 42 --strength 0.5
+  5. 超参扫描:              python -m bot.benchmark_hparams --sweep
+  6. 导出 ONNX:             python -m bot.export_onnx --checkpoint checkpoints/warmup_actor.pth

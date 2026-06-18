@@ -97,7 +97,7 @@ function getTerrainMultiplier(piece: Piece): number {
 function getEffectiveAtk(piece: Piece): number {
   let mult = 1;
   const board = getCurrentBoard();
-  if (board.destroyedHeadquarters?.includes(piece.parentPieceId)) mult *= 0.7;
+  if (board.destroyedHeadquarters?.includes(piece.parentPieceId)) mult *= 0.6;
   const playerHQ = piece.owner === 'PLAYER_A' ? 'A-总部' : 'B-总部';
   if (board.destroyedHeadquarters?.includes(playerHQ)) mult *= 0.6;
   mult *= getTerrainMultiplier(piece);
@@ -107,7 +107,7 @@ function getEffectiveAtk(piece: Piece): number {
 function getEffectiveDef(piece: Piece): number {
   let mult = 1;
   const board = getCurrentBoard();
-  if (board.destroyedHeadquarters?.includes(piece.parentPieceId)) mult *= 0.7;
+  if (board.destroyedHeadquarters?.includes(piece.parentPieceId)) mult *= 0.6;
   const playerHQ = piece.owner === 'PLAYER_A' ? 'A-总部' : 'B-总部';
   if (board.destroyedHeadquarters?.includes(playerHQ)) mult *= 0.6;
   mult *= getTerrainMultiplier(piece);

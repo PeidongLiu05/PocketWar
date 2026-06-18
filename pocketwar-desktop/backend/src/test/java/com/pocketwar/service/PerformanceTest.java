@@ -36,11 +36,15 @@ class PerformanceTest {
                     .findFirst().orElseThrow();
             piece.setMountStunTurns(0);
 
+            // Find a valid move target (clustered layout may block simple x+1)
+            Position target = findValidMove(state, piece);
+            if (target == null) continue;
+
             ActionRequest request = new ActionRequest();
             request.setActionType("MOVE");
             request.setPieceId(piece.getId());
-            request.setToX(piece.getPos().x() + 1);
-            request.setToY(piece.getPos().y());
+            request.setToX(target.x());
+            request.setToY(target.y());
 
             long start = System.nanoTime();
             ActionResult result = gameService.processAction(state.getGameId(), request);
@@ -53,6 +57,19 @@ class PerformanceTest {
         double avgMs = totalNs / 1_000_000.0 / actionsDone;
         System.out.printf("[后端 processAction 响应] %d 次有效操作平均耗时: %.2f ms%n", actionsDone, avgMs);
         assertTrue(avgMs < 100, "processAction 响应应 < 100ms");
+    }
+
+    private Position findValidMove(GameState state, Piece piece) {
+        int[][] offsets = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, -1}};
+        for (int[] off : offsets) {
+            int tx = piece.getPos().x() + off[0];
+            int ty = piece.getPos().y() + off[1];
+            Position target = new Position(tx, ty);
+            if (gameService.isValidMove(state, piece, target)) {
+                return target;
+            }
+        }
+        return null;
     }
 
     @Test
